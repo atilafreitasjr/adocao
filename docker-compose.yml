@@ -1,0 +1,124 @@
+services:
+    laravel.test:
+        image: 'php:8.4-apache'
+        container_name: adocao-app-1
+        user: root
+        ports:
+            - '${APP_PORT:-8000}:80'
+        volumes:
+            - '.:/var/www/html'
+        working_dir: /var/www/html
+        environment:
+            DB_HOST: mysql
+            APP_ENV: local
+            APP_DEBUG: 'true'
+        command: >
+            bash -c "
+            apt-get update && apt-get install -y zip unzip git curl libpng-dev &&
+            docker-php-ext-install pdo_mysql mbstring zip gd curl intl &&
+            curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer &&
+            composer install --no-interaction --no-dev --optimize-autoloader 2>/dev/null || true &&
+            a2enmod rewrite &&
+            sed -i 's|DocumentRoot /var/www/html|DocumentRoot /var/www/html/public|' /etc/apache2/sites-enabled/000-default.conf &&
+            sed -i 's|AllowOverride None|AllowOverride All|' /etc/apache2/apache2.conf &&
+            apache2-foreground
+            "
+        depends_on:
+            mysql:
+                condition: service_healthy
+        networks:
+            - adocao
+
+    mysql:
+        image: 'mysql/mysql-server:8.0'
+        container_name: adocao-mysql-1
+        ports:
+            - '${DB_PORT:-3306}:3306'
+        environment:
+            MYSQL_ROOT_PASSWORD: '${DB_PASSWORD}'
+            MYSQL_ROOT_HOST: '%'
+            MYSQL_DATABASE: '${DB_DATABASE}'
+            MYSQL_USER: '${DB_USERNAME}'
+            MYSQL_PASSWORD: '${DB_PASSWORD}'
+            MYSQL_ALLOW_EMPTY_PASSWORD: 1
+        volumes:
+            - 'adocao-mysql:/var/lib/mysql'
+        networks:
+            - adocao
+        healthcheck:
+            test:
+                - CMD
+                - mysqladmin
+                - ping
+                - '-p${DB_PASSWORD}'
+            retries: 3
+            timeout: 5s
+
+    phpmyadmin:
+        image: phpmyadmin/phpmyadmin:latest
+        container_name: adocao-phpmyadmin-1
+        ports:
+            - '8080:80'
+        environment:
+            PMA_HOST: mysql
+            PMA_USER: '${DB_USERNAME}'
+            PMA_PASSWORD: '${DB_PASSWORD}'
+        volumes:
+            - ./uploads.ini:/usr/local/etc/php/conf.d/uploads.ini
+        depends_on:
+            mysql:
+                condition: service_healthy
+        networks:
+            - adocao
+
+    redis:
+        image: 'redis:alpine'
+        container_name: adocao-redis-1
+        ports:
+            - '6379:6379'
+        volumes:
+            - 'adocao-redis:/data'
+        networks:
+            - adocao
+
+    meilisearch:
+        image: 'getmeili/meilisearch:latest'
+        container_name: adocao-meilisearch-1
+        ports:
+            - '7700:7700'
+        environment:
+            MEILI_NO_ANALYTICS: '${MEILISEARCH_NO_ANALYTICS:-false}'
+        volumes:
+            - 'adocao-meilisearch:/meili_data'
+        networks:
+            - adocao
+        healthcheck:
+            test:
+                - CMD
+                - wget
+                - '--no-verbose'
+                - '--spider'
+                - 'http://localhost:7700/health'
+            retries: 3
+            timeout: 5s
+
+    mailpit:
+        image: 'axllent/mailpit:latest'
+        container_name: adocao-mailpit-1
+        ports:
+            - '1025:1025'
+            - '8025:8025'
+        networks:
+            - adocao
+
+networks:
+    adocao:
+        driver: bridge
+
+volumes:
+    adocao-mysql:
+        driver: local
+    adocao-redis:
+        driver: local
+    adocao-meilisearch:
+        driver: local
